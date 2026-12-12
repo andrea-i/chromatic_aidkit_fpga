@@ -67,6 +67,7 @@ module gb (
     // Bootrom features
     input boot_gba_en,
     input fast_boot_en,
+    input force_dmg,     // Chromatic: boot every cart in DMG mode (patched boot ROM)
 
     // audio
     output [15:0] audio_l,
@@ -1072,7 +1073,7 @@ always @(posedge clk_sys) begin
     else if (ce) begin 
         if((cpu_addr == 16'hff50) && !cpu_wr_n_edge)
         begin
-          if ((isGBC && cpu_do[7:0]==8'h11) || (!isGBC && cpu_do[0]))
+          if ((isGBC && cpu_do[7:0]==8'h11) || (isGBC && force_dmg && cpu_do[7:0]==8'h01) || (!isGBC && cpu_do[0]))
                   boot_rom_enabled <= 1'b0;
         end
     end
@@ -1129,7 +1130,28 @@ always @(boot_addr or boot_q) begin
     endcase
 end
 
-assign boot_do = (isGBC && boot_gba_en && real_cgb_boot) ? boot_do_gba : boot_q;
+// Chromatic: force DMG mode. Patches the built-in CGB boot ROM so that every
+// cart takes the DMG compatibility path (EmulateDMG, KEY0 = $04) and the game
+// is entered with A = $01, so dual-mode games run as on a Game Boy.
+// Addresses match BootROMs/cgb_boot.mif.vmem; recheck them if the ROM changes.
+reg [7:0] boot_do_dmg = 8'd0;
+
+always @(boot_addr or boot_q) begin
+    case (boot_addr)
+        12'h0EB: boot_do_dmg = 8'h01; // ld a,$11  -> ld a,$01 (A at entry, FF50 write)
+        12'h5D1: boot_do_dmg = 8'hAF; // ld a,[$143] -> xor a; nop; nop (CGB flag check)
+        12'h5D2: boot_do_dmg = 8'h00;
+        12'h5D3: boot_do_dmg = 8'h00;
+        12'h6BF: boot_do_dmg = 8'hAF; // ld a,[$143] -> xor a; nop; nop (palette pick)
+        12'h6C0: boot_do_dmg = 8'h00;
+        12'h6C1: boot_do_dmg = 8'h00;
+        default: boot_do_dmg = boot_q;
+    endcase
+end
+
+assign boot_do = (isGBC && boot_gba_en && real_cgb_boot) ? boot_do_gba :
+                 (isGBC && force_dmg)                    ? boot_do_dmg :
+                 boot_q;
 // --------------------------------------------------------------------
 // ------------------ External bus (WRAM, Cartridge) ------------------
 // --------------------------------------------------------------------

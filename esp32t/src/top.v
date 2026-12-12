@@ -357,6 +357,7 @@ module top #(
 
     wire [31:0] debug_system;
     wire [15:0] system_control;
+    wire        sysctl_ready;
     wire [17:0] capture_pixel;
     wire menuDisabled;
     wire hDrawOSD;
@@ -611,6 +612,8 @@ module top #(
 
         .customPaletteEna(paletteBGIn[63]),
         .paletteOff(system_control[12]),
+        .force_dmg(system_control[15]),
+        .sysctl_ready(sysctl_ready),
         .paletteBGIn(paletteBGIn),
         .paletteOBJ0In(paletteOBJ0In),
         .paletteOBJ1In(paletteOBJ1In),
@@ -870,6 +873,7 @@ module top #(
         .LED_Yellow(LED_Yellow),
         .LED_White(LED_White),
         .system_control(system_control),
+        .sysctl_ready(sysctl_ready),
         .paletteBGIn(paletteBGIn),
         .paletteOBJ0In(paletteOBJ0In),
         .paletteOBJ1In(paletteOBJ1In),

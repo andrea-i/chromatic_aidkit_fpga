@@ -15,6 +15,8 @@ module emu_system_top
     input [63:0]        paletteOBJ1In,
     input [2:0]         gbc_color_temp,
     input               paletteOff,
+    input               force_dmg,          // boot carts in DMG mode (async, quasi-static)
+    input               sysctl_ready,       // MCU settings received: release the core (async)
     output              gbc_mode,
     output [63:0]       gpd,
     
@@ -85,6 +87,16 @@ module emu_system_top
     localparam [23:0] SS_CORE_LEN      = 24'd50472;   // bytes written by gb_savestates
 
 
+
+    // force_dmg comes from system_control (gClk domain): synchronize to hclk
+    reg force_dmg_r1, force_dmg_r2;
+    reg sysctl_ready_r1, sysctl_ready_r2;
+    always @(posedge hclk) begin
+        force_dmg_r1 <= force_dmg;
+        force_dmg_r2 <= force_dmg_r1;
+        sysctl_ready_r1 <= sysctl_ready;
+        sysctl_ready_r2 <= sysctl_ready_r1;
+    end
 
     parameter SRSIZE = 15;
 
@@ -249,7 +261,8 @@ module emu_system_top
             // => using 3-state synchronizer = > safe to false path
             CART_RST_r1 <= latched_cart_rst_n;  
             CART_RST_r2 <= CART_RST_r1;
-            gbreset_ungated <= ~LCD_INIT_DONE ? 1'b1 : (~CART_RST_r2 | ss_hold_reset);
+            // also held until the MCU settings arrived, so the boot ROM sees force_dmg
+            gbreset_ungated <= (~LCD_INIT_DONE | ~sysctl_ready_r2) ? 1'b1 : (~CART_RST_r2 | ss_hold_reset);
             if(~ce_2x_r1 & ce_2x & ce)
                 gbreset <= gbreset_ungated;
                 
@@ -411,6 +424,7 @@ module emu_system_top
 
         .boot_gba_en(1'd0),
         .fast_boot_en(1'd0),
+        .force_dmg(force_dmg_r2),
         // audio
         .audio_l(snd_l),
         .audio_r(snd_r),

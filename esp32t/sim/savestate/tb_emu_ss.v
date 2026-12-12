@@ -41,7 +41,7 @@ module tb_emu_ss;
     emu_system_top u_emu_system_top (
         .hclk(hclk), .pclk(pclk), .fclk(fclk), .xclk(xclk), .reset_n(reset_n), .POWER_GOOD(1'b1),
         .customPaletteEna(1'b0), .paletteBGIn(64'd0), .paletteOBJ0In(64'd0), .paletteOBJ1In(64'd0),
-        .gbc_color_temp(3'd0), .paletteOff(1'b0), .gbc_mode(), .gpd(),
+        .gbc_color_temp(3'd0), .paletteOff(1'b0), .force_dmg(1'b0), .sysctl_ready(1'b1), .gbc_mode(), .gpd(),
         .BTN_NODIAGONAL(1'b0), .BTN_A(1'b0), .BTN_B(1'b0), .BTN_DPAD_DOWN(1'b0), .BTN_DPAD_LEFT(1'b0),
         .BTN_DPAD_RIGHT(1'b0), .BTN_DPAD_UP(1'b0), .BTN_MENU(1'b0), .BTN_SEL(1'b0), .BTN_START(1'b0),
         .MENU_CLOSED(1'b1), .boot_rom_enabled(),

@@ -2,13 +2,14 @@
 
 ### Added
 - Save states (one slot, stored in the MCU flash). The complete machine state is captured: CPU, timers, video, sound, link, work/video/high RAM, OAM, CGB palettes, the cartridge battery RAM (read and written over the cartridge bus) and the mapper registers (MBC1, MBC2, MBC3 without RTC, MBC5; other mappers are refused).
-- Hotkeys with the menu closed: MENU + SELECT saves, holding MENU + START for one second loads.
+- Hotkeys with the menu closed: MENU + SELECT saves, MENU + START loads.
 - Small on-screen indicator during save/load (amber: busy, green: done, red: error).
+- Force DMG mode (system control bit 15): the built-in CGB boot ROM is patched so every cart starts in DMG compatibility mode with A = $01, so dual-mode games run as on a Game Boy. Applies at the next game start or reset. At power-on the core now waits for the MCU's first System Control message (at most about 2.5 s) so the boot ROM sees the setting.
 - SPI link to the MCU on the previously unused I2S pins for transferring save state data (PSRAM staging area at 0x400000).
 
 ### Changed
 - The core is held in reset after power-up or cartridge reset until the cartridge header has been read.
-- Timing closure with the save state logic: the cartridge bus override is applied after the stock bus registers, the save state modules use a synchronized reset, the pause decision uses a registered cartridge activity signal, and three documented timing exceptions cover paths that cannot carry changing data (see `evt1_x2.sdc`). Placement option 3. All constraints are met.
+- Timing closure with the save state logic: the cartridge bus override is applied after the stock bus registers, the save state modules use a synchronized reset, the pause decision uses a registered cartridge activity signal, and three documented timing exceptions cover paths that cannot carry changing data (see `evt1_x2.sdc`). Placement option 1, routing option 0 (routing option 2 broke the USB bridge used to flash the MCU). All constraints are met.
 
 ### Fixed
 - Save state writes to work, video and high RAM were dropped when the core paused during a CPU write.

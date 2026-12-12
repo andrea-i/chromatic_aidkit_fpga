@@ -36,6 +36,7 @@ module system_monitor(
     output  reg         LED_Yellow,
     output  reg         LED_White,
     output  reg [15:0]  system_control,
+    output  reg         sysctl_ready,   // first System Control received (or 2 s timeout)
     output  reg [31:0]  debug_system,
     output  reg [63:0]  paletteBGIn,
     output  reg [63:0]  paletteOBJ0In,
@@ -110,17 +111,17 @@ module system_monitor(
 
     // Save state hotkeys (menu closed), sent once in System Status Extended byte 3:
     //   MENU + SELECT (tap)        -> save state
-    //   MENU + START  (hold 1 s)   -> load state
+    //   MENU + START  (tap)        -> load state
+    // Each fires when the button is released while MENU is still held.
     // Pressing A, B or the other of START/SELECT cancels, so the
     // MENU+A+B+START+SELECT reset combination never triggers either one.
     localparam [1:0] SS_HOTKEY_EVENT_NONE = 2'd0;
     localparam [1:0] SS_HOTKEY_EVENT_SAVE = 2'd1;
     localparam [1:0] SS_HOTKEY_EVENT_LOAD = 2'd2;
-    localparam [23:0] SS_LOAD_HOLD_CYCLES = 24'd8388608;   // 1 s of gClk
     reg [1:0]  ss_hotkey_event = SS_HOTKEY_EVENT_NONE;
     reg        ss_sel_armed = 1'b0;
-    reg        ss_load_fired = 1'b0;
-    reg [23:0] ss_start_cnt = 24'd0;
+    reg        ss_start_armed = 1'b0;
+    reg [2:0]  sysctl_wait;
 
     reg [13:0] volt;
     wire       bat_is_LI;
@@ -153,14 +154,15 @@ module system_monitor(
     begin
         if(reset) begin
             system_control <= 16'd0;
+            sysctl_ready   <= 1'b0;
+            sysctl_wait    <= 3'd0;
             MCU_buttons    <= 9'd0;
             request_gpd   <= 1'b0;
             gbc_color_temp <= 3'd0;
             palette_hotkey_event <= PALETTE_HOTKEY_EVENT_NONE;
             ss_hotkey_event <= SS_HOTKEY_EVENT_NONE;
             ss_sel_armed    <= 1'b0;
-            ss_load_fired   <= 1'b0;
-            ss_start_cnt    <= 24'd0;
+            ss_start_armed  <= 1'b0;
         end else begin
             request_buttons              <= 1'b0;
             request_version              <= 1'b0;
@@ -168,6 +170,12 @@ module system_monitor(
 
             if (gHalfSecondEna) begin
                LCD_BACKLIGHT_INIT  <= 1'd1;
+               // the core waits for the MCU settings (force DMG is read by the
+               // boot ROM); give up after 2 s in case they never come
+               if (sysctl_wait != 3'd4)
+                  sysctl_wait <= sysctl_wait + 3'd1;
+               else
+                  sysctl_ready <= 1'b1;
             end
 
             if(rx_data_val)
@@ -200,6 +208,7 @@ module system_monitor(
                 end
                 if(rx_address == 7'd4) begin
                     system_control  <=  rx_data[15:0];
+                    sysctl_ready    <=  1'b1;
                 end
                 if(rx_address == 7'hE) begin
                     // Keep this in sync with MCU fpga_tx.c kTxCmd_GBCColorTemp = 0xE.
@@ -269,23 +278,19 @@ module system_monitor(
                     request_SystemStatusExtended <= 1'b1;
                 end
 
-                // MENU + START held for one second
-                if (btnStart_r2 & ~btnA_r2 & ~btnB_r2 & ~btnSelect_r2) begin
-                    if (ss_start_cnt != SS_LOAD_HOLD_CYCLES)
-                        ss_start_cnt <= ss_start_cnt + 24'd1;
-                    else if (~ss_load_fired) begin
-                        ss_load_fired                <= 1'b1;
-                        ss_hotkey_event              <= SS_HOTKEY_EVENT_LOAD;
-                        request_SystemStatusExtended <= 1'b1;
-                    end
-                end else begin
-                    ss_start_cnt  <= 24'd0;
-                    ss_load_fired <= 1'b0;
+                // MENU + START: fires when START is released
+                if (btnA_r2 | btnB_r2 | btnSelect_r2)
+                    ss_start_armed <= 1'b0;
+                else if (btnStart_r2)
+                    ss_start_armed <= 1'b1;
+                else if (ss_start_armed) begin
+                    ss_start_armed               <= 1'b0;
+                    ss_hotkey_event              <= SS_HOTKEY_EVENT_LOAD;
+                    request_SystemStatusExtended <= 1'b1;
                 end
             end else begin
-                ss_sel_armed  <= 1'b0;
-                ss_start_cnt  <= 24'd0;
-                ss_load_fired <= 1'b0;
+                ss_sel_armed   <= 1'b0;
+                ss_start_armed <= 1'b0;
             end
 
             if (lowpowerBacklight) begin
