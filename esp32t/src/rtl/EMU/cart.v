@@ -21,7 +21,9 @@ module cart
     input   [2:0]       TSTATEo,
 
     // Chromatic save state: ss_cart_engine owns the bus while ovr_en is high
-    // (core paused or in reset). Applied inside the output registers.
+    // (core paused or in reset). The core's bus registers keep their stock logic;
+    // the override is selected after them, so it adds no logic to the
+    // timing-critical CPU -> bus register paths.
     input               ovr_en,
     input   [15:0]      ovr_a,
     input               ovr_rd,
@@ -31,26 +33,33 @@ module cart
     input   [7:0]       ovr_dout,
     input               ovr_phi,
 
-    output  reg [15:0]  CART_A,
+    output      [15:0]  CART_A,
     output              CART_CLK,
-    output  reg         CART_CS = 1'd1,
+    output              CART_CS,
     input   [7:0]       CART_D_IN,
     output  [7:0]       CART_D_OUT,
-    output  reg         CART_RD,
-    output  reg         CART_WR = 1'd1,
+    output              CART_RD,
+    output              CART_WR,
     output              CART_DATA_DIR_E,
     output  reg [7:0]   CART_DIN_r1
 );
 
-    reg CART_DATA_DIR = 1'd0;
-  
-    assign CART_DATA_DIR_E = ~CART_DATA_DIR;
+    // stock bus registers (driven by the core)
+    reg         c_dir = 1'd0;
+    reg         c_rd  = 1'd1;
+    reg         c_wr  = 1'd1;
+    reg         c_cs  = 1'd1;
+    reg         c_phi = 1'd0;
+    reg [7:0]   c_dout;
+    reg [15:0]  c_a;
 
-    reg phi;
-    assign CART_CLK = phi; 
-    
-    reg [7:0]   CART_DOUT_r1;
-    assign CART_D_OUT = CART_DOUT_r1;
+    assign CART_DATA_DIR_E = ~(ovr_en ? ovr_dir  : c_dir);
+    assign CART_A          =   ovr_en ? ovr_a    : c_a;
+    assign CART_RD         =   ovr_en ? ovr_rd   : c_rd;
+    assign CART_WR         =   ovr_en ? ovr_wr   : c_wr;
+    assign CART_CS         =   ovr_en ? ovr_cs   : c_cs;
+    assign CART_CLK        =   ovr_en ? ovr_phi  : c_phi;
+    assign CART_D_OUT      =   ovr_en ? ovr_dout : c_dout;
 
     wire [7:0]  CART_DIN; 
     assign CART_DIN = CART_D_IN;
@@ -64,10 +73,8 @@ module cart
     wire auphigh = (counter == 1)&cpu_speed;
     wire aup = auplow | auphigh;
     always@(posedge pclk)
-        if(ovr_en)
-            CART_A <= ovr_a;
-        else if(aup|cpu_stop|~cpu_halt|DMA_on)
-            CART_A <= a;
+        if(aup|cpu_stop|~cpu_halt|DMA_on)
+            c_a <= a;
     
     reg DMA_on_r1;
     always@(posedge hclk)
@@ -78,29 +85,20 @@ module cart
     reg [1:0] phiCnt;
     always@(posedge hclk)
     begin
-        if(ovr_en)
+        if(gbreset)
         begin
-            CART_DATA_DIR <= ovr_dir;
-            CART_RD       <= ovr_rd;
-            CART_WR       <= ovr_wr;
-            CART_CS       <= ovr_cs;
-            phi           <= ovr_phi;
-            CART_DOUT_r1  <= ovr_dout;
-        end
-        else if(gbreset)
-        begin
-            CART_DATA_DIR <= 1'b0;
-            CART_RD <= 1'd1;
-            CART_WR <= 1'd1;
-            CART_CS <= 1'd1;
+            c_dir <= 1'b0;
+            c_rd <= 1'd1;
+            c_wr <= 1'd1;
+            c_cs <= 1'd1;
             counter <= 'd9;
-            phi     <= 'd0;
+            c_phi     <= 'd0;
         end
         else
         begin
             p1 <= ce_2x&~ce;
             p2 <= ce_2x&ce;
-            CART_DOUT_r1 <= CART_DOUT;
+            c_dout <= CART_DOUT;
             // a is valid on first cycle of TSTATE=0, until end of TSTATE=4
             // nCS is valid on first cycle of TSTATE=0, until end of TSTATE=4
             // wr is valid on first cycle of TSTATE=0, until end of TSTATE=4
@@ -118,35 +116,35 @@ module cart
                 16'd0:
                 begin
                     if(cpu_halt)
-                        phi     <=   1'd1;
-                    CART_RD <=   1'd0;
-                    CART_CS <=   1'd1;
+                        c_phi     <=   1'd1;
+                    c_rd <=   1'd0;
+                    c_cs <=   1'd1;
                 end
                 16'd3:
                 begin
 //                    CART_A <= a;
                     if(wr)
-                        CART_RD        <= 1'd1;
+                        c_rd        <= 1'd1;
                 end
                 16'd4:
                 begin
-                    CART_CS <= nCS;
+                    c_cs <= nCS;
                 end
                 16'd7:
                     if(wr)
-                        CART_DATA_DIR   <= 1'd1;
+                        c_dir   <= 1'd1;
                 16'd8:
                 begin
-                    phi             <= 1'd0;
+                    c_phi             <= 1'd0;
                     if(wr)
                     begin
-                        CART_WR         <= 1'd0;
+                        c_wr         <= 1'd0;
                     end
                 end
                 16'd14:
                 begin
-                    CART_WR         <= 1'd1;
-                    CART_DATA_DIR   <=  1'd0;
+                    c_wr         <= 1'd1;
+                    c_dir   <=  1'd0;
                 end
                 endcase
             end
@@ -164,38 +162,38 @@ module cart
                 begin
                     if(cpu_halt & ~cpu_stop) begin
                         if (~hdma_active) begin
-                           phi     <= 1'd1;
+                           c_phi     <= 1'd1;
                            phiCnt  <= 2'd0;  
                         end else begin
                            if (phiCnt == 2'd3) begin
-                              phi <= ~phi;
+                              c_phi <= ~c_phi;
                            end
                         end
                     end
-                    CART_RD <=   1'd0;
-                    CART_CS <=   1'd1;
+                    c_rd <=   1'd0;
+                    c_cs <=   1'd1;
                 end
                 16'd1:
                 begin
-                    CART_CS <= nCS;
+                    c_cs <= nCS;
                     if(wr)
-                        CART_RD        <= 1'd1;
+                        c_rd        <= 1'd1;
                 end
                 16'd3:
                     if(wr)
-                        CART_DATA_DIR   <= 1'd1;
+                        c_dir   <= 1'd1;
                 16'd4:
                 begin
-                    phi             <= 1'd0;
+                    c_phi             <= 1'd0;
                     if(wr)
                     begin
-                        CART_WR         <= 1'd0;
+                        c_wr         <= 1'd0;
                     end
                 end
                 16'd7:
                 begin
-                    CART_WR         <= 1'd1;
-                    CART_DATA_DIR   <=  1'd0;
+                    c_wr         <= 1'd1;
+                    c_dir   <=  1'd0;
                 end
                 endcase
             end

@@ -191,12 +191,21 @@ module emu_system_top
     wire ss_hold;          // save state: keep the core paused
     wire ss_hold_reset;    // save state: extend the core reset (cartridge header capture)
 
+    // Chromatic: rd/wr come combinationally from the CPU's opcode decode, which
+    // starts at the cartridge data register (falling pclk edge, half a pclk before
+    // hclk). Register them here: speedcontrol decides at clkdiv = 2, one hclk after
+    // the last possible CPU step (ce / ce_2x), so the registered copy has the same
+    // value there (see speedcontrol.vhd). Stock left this path unused (pause was
+    // constant), so it was never timed.
+    reg cart_act_r = 1'b0;
+    always @(posedge hclk) cart_act_r <= rd | wr;
+
     speedcontrol u_speedcontrol
     (
         .clk_sys     (hclk),
         .pause       (sleep_savestate | ss_hold),
         .speedup     (1'b0),
-        .cart_act    (rd | wr),
+        .cart_act    (cart_act_r),
         .DMA_on      (1'b0),
         .ce          (ce),
         .ce_2x       (ce_2x),
@@ -501,6 +510,12 @@ module emu_system_top
     wire [22:0] eng_br_addr;
     wire [63:0] eng_br_wdata;
 
+    // Save state modules: synchronous reset in hclk. reset_n (memrst in top.v) is
+    // generated in another clock domain and only used asynchronously by stock logic.
+    reg [1:0] ss_rst_sync = 2'b11;
+    always @(posedge hclk) ss_rst_sync <= {ss_rst_sync[0], ~reset_n};
+    wire ss_rst = ss_rst_sync[1];
+
     // gb_savestates uses the bridge while it is busy, the cartridge engine otherwise
     wire br_sel_gb = gb_ss_busy;
     assign ss_br_req     = br_sel_gb ? SAVE_out_ena : eng_br_req;
@@ -546,7 +561,7 @@ module emu_system_top
     ss_cart_engine u_ss_cart_engine
     (
         .clk           (hclk),
-        .rst           (~reset_n),
+        .rst           (ss_rst),
         .start         (eng_start),
         .op            (eng_op),
         .abort         (eng_abort),
@@ -588,7 +603,7 @@ module emu_system_top
     ss_ctrl u_ss_ctrl
     (
         .clk             (hclk),
-        .rst             (~reset_n),
+        .rst             (ss_rst),
         .cmd_t           (ss_cmd_t),
         .cmd_op          (ss_cmd_op),
         .cmd_seq         (ss_cmd_seq),

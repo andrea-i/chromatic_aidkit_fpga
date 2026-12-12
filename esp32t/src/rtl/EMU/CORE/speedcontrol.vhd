@@ -59,7 +59,12 @@ begin
          case (state) is
          
             when NORMAL =>
-               if (pause = '1' and clkdiv = "11" and cart_act = '0') then
+               -- Chromatic: decide at clkdiv = 2 (stock: 3). cart_act is registered on the
+               -- rising edge (see emu_system_top.v); the CPU changes rd/wr after its ce
+               -- (clkdiv = 0) and, in double speed, ce_2x (clkdiv = 0 and 2) edges. At
+               -- clkdiv = 2 the registered value is current in both modes, and pausing
+               -- here suppresses the next ce_2x, so no access can start unseen.
+               if (pause = '1' and clkdiv = "10" and cart_act = '0') then
                   state       <= PAUSED;
                   unpause_cnt <= 0;
                elsif (speedup = '1' and pause = '0' and DMA_on = '0' and clkdiv = "00") then

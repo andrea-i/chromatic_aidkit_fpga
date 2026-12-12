@@ -53,6 +53,29 @@ set_clock_groups -asynchronous -group [get_clocks {PHY_CLKOUT}] -group [get_cloc
 # independent of source filenames. Check Regs endpoints in report_exceptions.
 set_multicycle_path -setup -start -from [get_regs {u_emu_system_top/u_cart/CART_DIN_r1_*}] -to [get_regs {u_emu_system_top/u_gb/cpu/* u_emu_system_top/u_gb/cpu/u0/* u_emu_system_top/u_gb/cpu/u0/Regs/*}] 2
 set_multicycle_path -hold -start -from [get_regs {u_emu_system_top/u_cart/CART_DIN_r1_*}] -to [get_regs {u_emu_system_top/u_gb/cpu/* u_emu_system_top/u_gb/cpu/u0/* u_emu_system_top/u_gb/cpu/u0/Regs/*}] 1
+# Chromatic: the same budget for CART_DIN_r1 -> the cartridge strobe registers (cart.v)
+# and the registered cart activity (emu_system_top.v). These paths run through the
+# CPU's opcode decode (T80 IR_muxed -> MCode Write -> gb.v cart_wr) but never carry
+# the data: IR_muxed selects DInst only while updateIR is set (T80.vhd: MCycle 1, or
+# MCycle 7 for CB opcodes), and MCode sets Write = '1' only in MCycles 2-5 (default
+# '0'), so cart_wr does not depend on CART_DIN_r1. cart_rd uses the registered RD_n.
+# Before the save state logic these endpoints met the half-cycle check by placement.
+set_multicycle_path -setup -start -from [get_regs {u_emu_system_top/u_cart/CART_DIN_r1_*}] -to [get_regs {u_emu_system_top/u_cart/c_wr* u_emu_system_top/u_cart/c_rd* u_emu_system_top/u_cart/c_dir* u_emu_system_top/cart_act_r*}] 2
+set_multicycle_path -hold -start -from [get_regs {u_emu_system_top/u_cart/CART_DIN_r1_*}] -to [get_regs {u_emu_system_top/u_cart/c_wr* u_emu_system_top/u_cart/c_rd* u_emu_system_top/u_cart/c_dir* u_emu_system_top/cart_act_r*}] 1
+# Chromatic: hclk -> CART_DIN_r1 (its capture enable rd | DMA_on, sampled on falling
+# pclk). The enable changes only after CPU/DMA edges, while CART_A stays unchanged until
+# the next bus cycle's address update (cart.v counter 3). The bus value at the first
+# falling edge after a change therefore equals the held byte, whether or not it is
+# captured, and the CPU uses the byte only after it was stable for two pclk periods
+# (contract above). One extra pclk period (-end) for these paths only. CART_D -> D is a
+# port path and stays timed by the set_max_delay below.
+set_multicycle_path -setup -end -from [get_clocks {hclk}] -to [get_regs {u_emu_system_top/u_cart/CART_DIN_r1_*}] 2
+set_multicycle_path -hold -end -from [get_clocks {hclk}] -to [get_regs {u_emu_system_top/u_cart/CART_DIN_r1_*}] 1
+# Chromatic: memrst (fClk domain, top.v) enters uvc_capture only as the asynchronous
+# assert of its reset synchronizers (source_reset_pipe / usb_reset_pipe, async assert,
+# synchronous release). The assertion path through their preset into the capture logic
+# is asynchronous by design; release is timed from the pipe flip-flops.
+set_false_path -from [get_regs {memrst_s0}] -to [get_regs {u_usb_top/capture/*}]
 #set_false_path -from [get_pins {BTN_MENU_filtered_s0/F}] -to [get_regs {u_system_monitor/btnMenu_r1_s0}] 
 set_max_delay -from [get_ports {CART_D[*]}] -to [get_clocks {hclk}] 13
 set_max_delay -from [get_clocks {hclk}] -to [get_ports {CART_A[*]}] 14

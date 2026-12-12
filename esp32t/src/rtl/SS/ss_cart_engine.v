@@ -73,7 +73,8 @@ module ss_cart_engine #(
     // ------------------------------------------------------------------
     // header decode
     // ------------------------------------------------------------------
-    reg [7:0] hdr_mem [0:27];   // 0x134 .. 0x14F
+    // The header bytes 0x134 .. 0x14F are read in order (index hdr_i = addr - 0x134)
+    // and stored straight into the output registers (no separate buffer: logic area).
 
     function [2:0] f_class(input [7:0] t);
         case (t)
@@ -159,8 +160,6 @@ module ss_cart_engine #(
             state     <= S_BUS;
         end
     endtask
-
-    integer k;
 
     always @(posedge clk) begin
         done   <= 1'b0;
@@ -273,16 +272,8 @@ module ss_cart_engine #(
             end
 
             S_HDRDEC: begin
-                for (k = 0; k < 16; k = k + 1)
-                    hdr_title[8*k +: 8] <= hdr_mem[k];
-                hdr_cart_type <= hdr_mem[8'h47 - 8'h34];
-                hdr_rom_size  <= hdr_mem[8'h48 - 8'h34];
-                hdr_ram_size  <= hdr_mem[8'h49 - 8'h34];
-                hdr_chk       <= hdr_mem[8'h4D - 8'h34];
-                hdr_gchk_hi   <= hdr_mem[8'h4E - 8'h34];
-                hdr_gchk_lo   <= hdr_mem[8'h4F - 8'h34];
-                mapper_class  <= f_class(hdr_mem[8'h47 - 8'h34]);
-                cram_len      <= f_ram_len(hdr_mem[8'h47 - 8'h34], hdr_mem[8'h49 - 8'h34]);
+                mapper_class  <= f_class(hdr_cart_type);
+                cram_len      <= f_ram_len(hdr_cart_type, hdr_ram_size);
                 hdr_valid     <= 1'b1;
                 state         <= S_FINISH;
             end
@@ -352,7 +343,16 @@ module ss_cart_engine #(
                         state  <= ret_state;
                         // post-processing of the completed access
                         if (ret_state == S_HDR) begin
-                            hdr_mem[hdr_i] <= rd_data;
+                            if (hdr_i < 5'd16) hdr_title[8*hdr_i[3:0] +: 8] <= rd_data;
+                            case (hdr_i)
+                                5'h13: hdr_cart_type <= rd_data;   // 0x147
+                                5'h14: hdr_rom_size  <= rd_data;   // 0x148
+                                5'h15: hdr_ram_size  <= rd_data;   // 0x149
+                                5'h19: hdr_chk       <= rd_data;   // 0x14D
+                                5'h1A: hdr_gchk_hi   <= rd_data;   // 0x14E
+                                5'h1B: hdr_gchk_lo   <= rd_data;   // 0x14F
+                                default: ;
+                            endcase
                             hdr_i <= hdr_i + 5'd1;
                         end
                         if (ret_state == S_XFER && cyc_wr == (cur_op == OP_LOAD) && ovr_a[15:13] == 3'b101) begin

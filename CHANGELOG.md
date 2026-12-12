@@ -8,6 +8,7 @@
 
 ### Changed
 - The core is held in reset after power-up or cartridge reset until the cartridge header has been read.
+- Timing closure with the save state logic: the cartridge bus override is applied after the stock bus registers, the save state modules use a synchronized reset, the pause decision uses a registered cartridge activity signal, and three documented timing exceptions cover paths that cannot carry changing data (see `evt1_x2.sdc`). Placement option 3. All constraints are met.
 
 ### Fixed
 - Save state writes to work, video and high RAM were dropped when the core paused during a CPU write.
