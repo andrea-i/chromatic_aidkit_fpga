@@ -6,6 +6,9 @@
 create_clock -name sclk -period 25 -waveform {0 12.5} [get_ports {QSPI_CLK}]
 create_clock -name exclk -period 29.802 -waveform {0 14.901} [get_ports {CLK_FPGA}]
 create_clock -name ck24 -period 41.667 -waveform {0 20.833} [get_ports {CLK_24MHz}]
+// Save state SPI link from the ESP32 (SCK on I2S_WS, up to 20 MHz). The link logic
+// runs on SCK; transfers to xclk are sequenced by CS and synchronized (ss_spi_link.v).
+create_clock -name sssck -period 50 -waveform {0 25} [get_ports {I2S_WS}]
 create_clock -name usbintsclk -period 8 -waveform {0 4} [get_nets {u_usb_top/u_USB_SoftPHY_Top/usb2_0_softphy/u_usb_20_phy_utmi/u_usb2_0_softphy/u_usb_phy_hs/sclk}] -add
 create_generated_clock -name xclk2 -source [get_ports {CLK_FPGA}] -master_clock exclk -divide_by 1 -multiply_by 4 [get_pins {u_Gowin_PLL/PLLA_inst/CLKOUT0}]
 create_generated_clock -name pclk -source [get_ports {CLK_FPGA}] -master_clock exclk -divide_by 1 -multiply_by 1 [get_pins {u_Gowin_PLL/PLLA_inst/CLKOUT1}]
@@ -58,3 +61,10 @@ set_max_delay -from [get_clocks {hclk}] -to [get_ports {CART_RD}] 14
 set_max_delay -from [get_clocks {hclk}] -to [get_ports {CART_CS}] 14
 set_max_delay -from [get_clocks {hclk}] -to [get_ports {LINK_SD}] 14
 set_max_delay -from [get_clocks {hclk}] -to [get_ports {CART_D[*]}] 14
+# Save state SPI link: SCK is unrelated to the FPGA PLL. Command/address/buffers
+# are stable while the other domain reads them; status/INFO bytes are sampled
+# quasi-static values (the MCU re-reads until two reads agree).
+set_clock_groups -asynchronous -group [get_clocks {sssck}] -group [get_clocks {xclk}]
+set_clock_groups -asynchronous -group [get_clocks {sssck}] -group [get_clocks {hclk}]
+set_clock_groups -asynchronous -group [get_clocks {sssck}] -group [get_clocks {gclk}]
+set_clock_groups -asynchronous -group [get_clocks {sssck}] -group [get_clocks {pclk}]

@@ -1,3 +1,20 @@
+## v18.15
+
+### Added
+- Save states (one slot, stored in the MCU flash). The complete machine state is captured: CPU, timers, video, sound, link, work/video/high RAM, OAM, CGB palettes, the cartridge battery RAM (read and written over the cartridge bus) and the mapper registers (MBC1, MBC2, MBC3 without RTC, MBC5; other mappers are refused).
+- Hotkeys with the menu closed: MENU + SELECT saves, holding MENU + START for one second loads.
+- Small on-screen indicator during save/load (amber: busy, green: done, red: error).
+- SPI link to the MCU on the previously unused I2S pins for transferring save state data (PSRAM staging area at 0x400000).
+
+### Changed
+- The core is held in reset after power-up or cartridge reset until the cartridge header has been read.
+
+### Fixed
+- Save state writes to work, video and high RAM were dropped when the core paused during a CPU write.
+- Save state read-back of VRAM bank select and the CGB palette RAM restore were simulation-only.
+- Save states on hardware: the CPU/timer/sound registers were saved as constants. Gowin synthesis dropped the `BUS_Dout` connection of `gb_savestates` because the VHDL port had a default value (local copy in `rtl/EMU/CORE/gb_savestates.vhd` without the default).
+- Save states on hardware: saves stopped after a few hundred bytes and loads crashed the game. Gowin ignored the initial values of the memory region sizes in `gb_savestates` (EX1998 "no driver"); they are now assigned explicitly.
+
 ## v18.14
 
 ### Fixed

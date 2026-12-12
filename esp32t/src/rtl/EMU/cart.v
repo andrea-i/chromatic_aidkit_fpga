@@ -20,6 +20,17 @@ module cart
     input               nCS,
     input   [2:0]       TSTATEo,
 
+    // Chromatic save state: ss_cart_engine owns the bus while ovr_en is high
+    // (core paused or in reset). Applied inside the output registers.
+    input               ovr_en,
+    input   [15:0]      ovr_a,
+    input               ovr_rd,
+    input               ovr_wr,
+    input               ovr_cs,
+    input               ovr_dir,
+    input   [7:0]       ovr_dout,
+    input               ovr_phi,
+
     output  reg [15:0]  CART_A,
     output              CART_CLK,
     output  reg         CART_CS = 1'd1,
@@ -53,7 +64,9 @@ module cart
     wire auphigh = (counter == 1)&cpu_speed;
     wire aup = auplow | auphigh;
     always@(posedge pclk)
-        if(aup|cpu_stop|~cpu_halt|DMA_on)
+        if(ovr_en)
+            CART_A <= ovr_a;
+        else if(aup|cpu_stop|~cpu_halt|DMA_on)
             CART_A <= a;
     
     reg DMA_on_r1;
@@ -65,7 +78,16 @@ module cart
     reg [1:0] phiCnt;
     always@(posedge hclk)
     begin
-        if(gbreset)
+        if(ovr_en)
+        begin
+            CART_DATA_DIR <= ovr_dir;
+            CART_RD       <= ovr_rd;
+            CART_WR       <= ovr_wr;
+            CART_CS       <= ovr_cs;
+            phi           <= ovr_phi;
+            CART_DOUT_r1  <= ovr_dout;
+        end
+        else if(gbreset)
         begin
             CART_DATA_DIR <= 1'b0;
             CART_RD <= 1'd1;

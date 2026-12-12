@@ -51,10 +51,11 @@ module top #(
 
     output reg          ESP32_IO0,
 
-    output              I2S_BCLK,       // D16 IO33
-    input               I2S_WS,         // D15 IO25 CC
-    input               I2S_DIN,        // D14 IO26
-    input               I2S_DOUT,       // D13 IO27
+    // Spare ESP32 pins, used as the save state SPI link (ESP32 is master):
+    output              I2S_BCLK,       // D16 IO33     MISO (menuDisabled while CS is high)
+    input               I2S_WS,         // D15 IO25 CC  SCK
+    input               I2S_DIN,        // D14 IO26     CS (active low)
+    input               I2S_DOUT,       // D13 IO27     MOSI
     input               ESP32_MCU_D12,  // D12 IO9
     output              ESP32_MCU_D11,  // D11 IO10 CC
     input               QSPI_CS,        // CS D10 IO5 CC
@@ -344,6 +345,16 @@ module top #(
         end
     end
 
+    // save state
+    wire         ss_cmd_t;
+    wire [7:0]   ss_cmd_op, ss_cmd_seq, ss_cmd_arg;
+    wire         ss_br_req, ss_br_rnw, ss_br_done;
+    wire [22:0]  ss_br_addr;
+    wire [63:0]  ss_br_wdata, ss_br_rdata;
+    wire [319:0] ss_info;
+    wire [1:0]   ss_overlay;
+    wire         ss_miso;
+
     wire [31:0] debug_system;
     wire [15:0] system_control;
     wire [17:0] capture_pixel;
@@ -388,6 +399,7 @@ module top #(
         .gPercentEna(percentEna),
         .debug_system(debug_system),
         .debug_system_on(1'b0),
+        .ssOverlay(ss_overlay),
 
         .hDrawOSD(hDrawOSD),
         .hGBNewLine(hGBNewLine),
@@ -478,6 +490,22 @@ module top #(
 
         .BIST_failed(BIST_failed),
         .BIST_finished(BIST_finished),
+
+        .SS_SCK(I2S_WS),
+        .SS_CS_N(I2S_DIN),
+        .SS_MOSI(I2S_DOUT),
+        .SS_MISO(ss_miso),
+        .ss_info(ss_info),
+        .ss_cmd_t(ss_cmd_t),
+        .ss_cmd_op(ss_cmd_op),
+        .ss_cmd_seq(ss_cmd_seq),
+        .ss_cmd_arg(ss_cmd_arg),
+        .ss_br_req(ss_br_req),
+        .ss_br_rnw(ss_br_rnw),
+        .ss_br_addr(ss_br_addr),
+        .ss_br_wdata(ss_br_wdata),
+        .ss_br_done(ss_br_done),
+        .ss_br_rdata(ss_br_rdata),
         .qMenuInit(qMenuInit),
         .hGBNewLine(hGBNewLine),
         .hGBAddress(hGBAddress),
@@ -638,7 +666,20 @@ module top #(
         .gb_lcd_vsync(gb_lcd_vsync),
         .gb_lcd_data(gb_lcd_data),   
 
-        .latched_cart_rst_n (latched_cart_rst_n)   
+        .latched_cart_rst_n (latched_cart_rst_n),
+
+        .ss_cmd_t(ss_cmd_t),
+        .ss_cmd_op(ss_cmd_op),
+        .ss_cmd_seq(ss_cmd_seq),
+        .ss_cmd_arg(ss_cmd_arg),
+        .ss_br_req(ss_br_req),
+        .ss_br_rnw(ss_br_rnw),
+        .ss_br_addr(ss_br_addr),
+        .ss_br_wdata(ss_br_wdata),
+        .ss_br_done(ss_br_done),
+        .ss_br_rdata(ss_br_rdata),
+        .ss_info(ss_info),
+        .ss_overlay(ss_overlay)
     );
 
     reg UART_TXD;
@@ -870,6 +911,7 @@ module top #(
         .RX_DATA_VAL(uart_rx_val)//output
     );
 
-    assign I2S_BCLK = menuDisabled;
+    // MISO of the save state link while CS is low, previous behaviour otherwise
+    assign I2S_BCLK = I2S_DIN ? menuDisabled : ss_miso;
 
 endmodule

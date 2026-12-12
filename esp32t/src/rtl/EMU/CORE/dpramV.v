@@ -29,8 +29,11 @@ module dpramV #(
             q_a <=  dpram[address_a];
             
 
+    // Port B (save state engine) yields only to an actual port A write. wren_a
+    // alone is not enough: it can stay high while the core is paused (ce_a low)
+    // in the middle of a CPU write, which would drop every save state write.
     always@(posedge clock_b)
-        if(wren_b&~wren_a)
+        if(wren_b&~(wren_a&ce_a))
             dpram[address_b]    <=  data_b;
             
     always@(posedge clock_b)

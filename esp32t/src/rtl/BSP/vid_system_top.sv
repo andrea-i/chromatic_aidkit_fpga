@@ -39,6 +39,7 @@ module vid_system_top #(parameter ISSIMU=0)
     input               gPercentEna,
     input [31:0]        debug_system,
     input               debug_system_on,
+    input [1:0]         ssOverlay,      // save state indicator: 0 off, 1 OK, 2 error, 3 busy
 
     output              hGBNewLine,
     output reg [22:0]   hGBAddress,
@@ -350,6 +351,10 @@ module vid_system_top #(parameter ISSIMU=0)
     
     wire osdTransparent = (hWrBurstQ2 == 16'hF81F) ? 1'd1 : 1'd0;
 
+    // save state indicator: 10x10 box in the top right corner
+    wire ssBox      = (screenX >= 8'd146) && (screenX <= 8'd155) && (screenY >= 8'd2) && (screenY <= 8'd11);
+    wire ssBoxInner = (screenX >= 8'd147) && (screenX <= 8'd154) && (screenY >= 8'd3) && (screenY <= 8'd10);
+
     always@(posedge hClk)
     begin
         overlayColor  <= {hWrBurstQ2[4:0],hWrBurstQ2[0],hWrBurstQ2[10:6],hWrBurstQ2[6],hWrBurstQ2[15:11],hWrBurstQ2[11]};
@@ -357,7 +362,15 @@ module vid_system_top #(parameter ISSIMU=0)
         overlayCrush  <= hDrawOSD & osdTransparent;
         
         if (~hDrawOSD) begin
-            if (debug_system_on && overlayActive_debug) begin
+            if (ssOverlay != 2'd0 && ssBoxInner) begin
+               overlayColor  <= (ssOverlay == 2'd1) ? {6'h00, 6'h3F, 6'h00} :   // green: done
+                                (ssOverlay == 2'd2) ? {6'h00, 6'h00, 6'h3F} :   // red: failed
+                                                      {6'h00, 6'h28, 6'h3F};    // amber: busy
+               overlayActive <= 1'b1;
+            end else if (ssOverlay != 2'd0 && ssBox) begin
+               overlayColor  <= {6'h00, 6'h00, 6'h00};                          // black border
+               overlayActive <= 1'b1;
+            end else if (debug_system_on && overlayActive_debug) begin
                overlayColor  <= {6'h00, 6'h00, 6'h00}; // black
                overlayActive <= 1'b1;
             end else if (debug_system_on && screenX <= 31 && screenY >= 136) begin

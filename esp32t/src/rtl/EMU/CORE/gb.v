@@ -137,7 +137,12 @@ module gb (
 
     
     input         rewind_on,
-    input         rewind_active
+    input         rewind_active,
+
+    // Chromatic savestate control
+    input         ss_vsync_force,   // pulse: lets a pending save proceed when no vsync arrives (LCD off)
+    output        ss_busy,          // savestate engine busy (save or load in progress)
+    output        ss_reset          // registers reload from savestate values (load done or core reset)
 );
 
 // savestates
@@ -149,13 +154,19 @@ wire [7:0] Savestate_RAMWriteData;
 wire [7:0] Savestate_RAMReadData_WRAM, Savestate_RAMReadData_VRAM, Savestate_RAMReadData_ORAM, Savestate_RAMReadData_ZRAM;
 wire [19:0] Savestate_RAMAddr;
 wire [4:0] Savestate_RAMRWrEn;
+wire [7:0] Savestate_PALReadData;   // CGB palettes in the 512 byte slot (video.v)
 
-localparam SAVESTATE_MODULES    = 8;
+localparam SAVESTATE_MODULES    = 9;
 wire [63:0] SaveStateBus_wired_or[0:SAVESTATE_MODULES-1];
 
 wire [56:0] SS_Top;
 wire [56:0] SS_Top_BACK;
 eReg_SavestateV #(0, 31, 56, 0, 64'h0000000000800000) iREG_SAVESTATE_Top (clk_sys, SaveStateBus_Din, SaveStateBus_Adr, SaveStateBus_wren, SaveStateBus_rst, SaveStateBus_wired_or[6], SS_Top_BACK, SS_Top);  
+
+// Chromatic: IR port FF56 (index 39, unused upstream)
+wire [2:0] SS_IR;
+wire [2:0] SS_IR_BACK;
+eReg_SavestateV #(0, 39, 2, 0, 64'h0000000000000000) iREG_SAVESTATE_IR (clk_sys, SaveStateBus_Din, SaveStateBus_Adr, SaveStateBus_wren, SaveStateBus_rst, SaveStateBus_wired_or[8], SS_IR_BACK, SS_IR);
 
 wire [10:0] SS_Top2;
 wire [10:0] SS_Top2_BACK;
@@ -288,6 +299,7 @@ wire [7:0] ir_reg_mask = ir_reg76 == 2'b11 ?
                             {ir_reg76, 4'd0, 1'b1, ir_reg0};
                             
 assign IR_LED = ir_reg0;
+assign SS_IR_BACK = {ir_reg76, ir_reg0};
 
 wire reset_ss;
 wire cpu_wr_n_edge;
@@ -295,8 +307,8 @@ wire cpu_wr_n_edge;
 always @(posedge clk_sys) begin
     if(reset_ss)
     begin
-        ir_reg0 <= 1'd0;
-        ir_reg76 <= 2'd0;
+        ir_reg0 <= SS_IR[0];     // 1'd0
+        ir_reg76 <= SS_IR[2:1];  // 2'd0
     end
     else 
         if (ce_2x) 
@@ -830,6 +842,11 @@ video video (
    .Savestate_OAMRAMRWrEn     (Savestate_RAMRWrEn[2]),
    .Savestate_OAMRAMWriteData (Savestate_RAMWriteData),
    .Savestate_OAMRAMReadData  (Savestate_RAMReadData_ORAM),
+
+   .Savestate_PALAddr         (Savestate_RAMAddr[6:0]),
+   .Savestate_PALWrEn         (Savestate_RAMRWrEn[4] & (Savestate_RAMAddr[19:7] == 13'd0)),
+   .Savestate_PALWriteData    (Savestate_RAMWriteData),
+   .Savestate_PALReadData     (Savestate_PALReadData),
     
     .SaveStateBus_Din  (SaveStateBus_Din ), 
     .SaveStateBus_Adr  (SaveStateBus_Adr ),
@@ -887,7 +904,7 @@ wire [12:0] vram_addr = video_rd?video_addr:(hdma_rd&&isGBC)?hdma_target_addr[12
 
 wire [7:0] Savestate_RAMReadData_VRAM0, Savestate_RAMReadData_VRAM1;
 
-dpramV #(13) vram0 (
+dpramV_shared #(13) vram0 (
     .clock_a   (clk_sys  ),
     .ce_a      (ce_cpu),
     .address_a (vram_addr),
@@ -903,7 +920,7 @@ dpramV #(13) vram0 (
 );
 
 //separate 8k for vbank1 for gbc because of BG reads
-dpramV #(13) vram1 (
+dpramV_shared #(13) vram1 (
     .clock_a   (clk_sys   ),
     .ce_a      (ce_cpu),
     .address_a (vram_addr ),
@@ -918,7 +935,11 @@ dpramV #(13) vram1 (
     .q_b       (Savestate_RAMReadData_VRAM1)
 );
 
-assign Savestate_RAMReadData_VRAM = Savestate_RAMAddr[13] ? Savestate_RAMReadData_VRAM1 : Savestate_RAMReadData_VRAM0;
+// Chromatic: the RAM read is registered, so select the bank with the address of
+// the previous cycle (otherwise byte 0x1FFF is read from bank 1).
+reg Savestate_RAMAddr13_r;
+always @(posedge clk_sys) Savestate_RAMAddr13_r <= Savestate_RAMAddr[13];
+assign Savestate_RAMReadData_VRAM = Savestate_RAMAddr13_r ? Savestate_RAMReadData_VRAM1 : Savestate_RAMReadData_VRAM0;
 
 //GBC VRAM banking
 
@@ -1011,7 +1032,7 @@ wire [2:0] wram_bank_o = (!wram_bank ? 3'd1 : wram_bank);
 wire [14:0] wram_addr = (wram_addr_i[12]) ? { wram_bank_o, wram_addr_i[11:0] }  // bank 1-7 $D000-DFFF
                                           : {        3'd0, wram_addr_i[11:0] }; // bank 0   $C000-CFFF
                               
-dpramV #(15) wram ( 
+dpramV_shared #(15) wram ( 
     .clock_a   (clk_sys),
     .ce_a      (ce_cpu),
     .address_a (wram_addr),
@@ -1193,9 +1214,20 @@ assign Savestate_CRAMWriteData = Savestate_RAMWriteData;
 
 wire [63:0] SaveStateBus_Dout  = SaveStateBus_wired_or[0] | SaveStateBus_wired_or[1] | SaveStateBus_wired_or[2] | SaveStateBus_wired_or[3] |
                                  SaveStateBus_wired_or[4] | SaveStateBus_wired_or[5] | SaveStateBus_wired_or[6] | SaveStateBus_wired_or[7] |
-                                 SaveStateExt_Dout;
+                                 SaveStateBus_wired_or[8] | SaveStateExt_Dout;
  
 wire sleep_rewind, sleep_savestates;
+
+// Chromatic: the physical cartridge's SRAM cannot be accessed with the engine's
+// one-cycle RAM interface. cart_ram_size is tied to 0 (512 byte slot) and that slot
+// carries the CGB palette RAMs instead (0x000-0x03F BG, 0x040-0x07F OBJ).
+// Cartridge SRAM is handled separately by ss_cart_engine.
+reg        Savestate_SlotPal_r;
+always @(posedge clk_sys) Savestate_SlotPal_r <= (Savestate_RAMAddr[19:7] == 13'd0);
+wire [7:0] Savestate_RAMReadData_SLOT = Savestate_SlotPal_r ? Savestate_PALReadData : 8'd0;
+
+assign ss_busy  = savestate_busy;
+assign ss_reset = reset_ss;
 
 gb_savestates gb_savestates (
    .clk                    (clk_sys),
@@ -1212,7 +1244,7 @@ gb_savestates gb_savestates (
    
    .cart_ram_size          (cart_ram_size),
    
-   .lcd_vsync              (lcd_vsync_int),
+   .lcd_vsync              (lcd_vsync_int | ss_vsync_force),
    
    .BUS_Din                (SaveStateBus_Din), 
    .BUS_Adr                (SaveStateBus_Adr), 
@@ -1225,7 +1257,6 @@ gb_savestates gb_savestates (
    .sleep_savestate        (sleep_savestates),
    .clock_ena_in           (ce_2x),
    
-// synthesis translate_off
    .Save_RAMAddr           (Savestate_RAMAddr),   
    .Save_RAMWrEn           (Savestate_RAMRWrEn),
    .Save_RAMWriteData      (Savestate_RAMWriteData),
@@ -1233,8 +1264,7 @@ gb_savestates gb_savestates (
    .Save_RAMReadData_VRAM  (Savestate_RAMReadData_VRAM),
    .Save_RAMReadData_ORAM  (Savestate_RAMReadData_ORAM),
    .Save_RAMReadData_ZRAM  (Savestate_RAMReadData_ZRAM),
-   .Save_RAMReadData_CRAM  (Savestate_CRAMReadData),
-// synthesis translate_on
+   .Save_RAMReadData_CRAM  (Savestate_RAMReadData_SLOT),
             
    .bus_out_Din            (SAVE_out_Din),   
    .bus_out_Dout           (SAVE_out_Dout),  
@@ -1245,7 +1275,8 @@ gb_savestates gb_savestates (
    .bus_out_done           (SAVE_out_done)
 );
 
-gb_statemanager #(58720256, 33554432) gb_statemanager (
+// Chromatic: state lives in PSRAM at byte 0x400000 (= DWORD 0x100000), slot 0 only; no rewind.
+gb_statemanager #(1048576, 1048576) gb_statemanager (
    .clk                 (clk_sys),
    .reset               (reset_r),
 

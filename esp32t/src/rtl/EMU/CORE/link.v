@@ -38,10 +38,10 @@ reg sc_speed = 1'd0;
 assign sc_r = {sc_start,5'h1F,sc_speed, sc_int_clock};
 
 // savestates
-wire [16:0] SS_Link;
-wire [16:0] SS_Link_BACK;
+wire [17:0] SS_Link;
+wire [17:0] SS_Link_BACK;
 
-eReg_SavestateV #(0, 8, 16, 0, 64'h0000000000000000) iREG_SAVESTATE_HDMA (clk_sys, SaveStateBus_Din, SaveStateBus_Adr, SaveStateBus_wren, SaveStateBus_rst, SaveStateBus_Dout, SS_Link_BACK, SS_Link);  
+eReg_SavestateV #(0, 8, 17, 0, 64'h0000000000000000) iREG_SAVESTATE_HDMA (clk_sys, SaveStateBus_Din, SaveStateBus_Adr, SaveStateBus_wren, SaveStateBus_rst, SaveStateBus_Dout, SS_Link_BACK, SS_Link);  
 
 
 reg [7:0] sb_r = 0;
@@ -68,6 +68,7 @@ assign SS_Link_BACK[ 5: 2] = serial_counter  ;
 assign SS_Link_BACK[    6] = serial_out_r    ;
 assign SS_Link_BACK[    7] = serial_clk_out_r;
 assign SS_Link_BACK[16: 8] = serial_clk_div  ;
+assign SS_Link_BACK[   17] = sc_speed        ; // Chromatic: GBC fast serial
 
 wire [8:0] clk_div_value = sc_speed ? CLK_DIV_HIGH_SPEED[8:0] : CLK_DIV_SINGLE_SPEED[8:0];
 
@@ -80,6 +81,7 @@ always @(posedge clk_sys) begin
 		serial_out_r     <= SS_Link[    6]; //1'b0;
 		serial_clk_out_r <= SS_Link[    7]; //1'b0;
 		serial_clk_div   <= SS_Link[16: 8]; //9'd0;
+		sc_speed         <= SS_Link[   17]; //1'b0;
 
 		sb_r <= sb_in;
 		serial_clk_in_last <= {1'b0,serial_clk_in};

@@ -61,9 +61,29 @@ module emu_system_top
     output              gb_lcd_vsync,
 
     input               latched_cart_rst_n,
-    output  wire        o_emulator_reset    // core reset should be used to paint black screen
+    output  wire        o_emulator_reset,   // core reset should be used to paint black screen
 
+    // Chromatic save state
+    input               ss_cmd_t,           // toggles once per command (xClk domain)
+    input   [7:0]       ss_cmd_op,
+    input   [7:0]       ss_cmd_seq,
+    input   [7:0]       ss_cmd_arg,
+    output              ss_br_req,          // PSRAM bridge (hClk side)
+    output              ss_br_rnw,
+    output  [22:0]      ss_br_addr,
+    output  [63:0]      ss_br_wdata,
+    input               ss_br_done,
+    input   [63:0]      ss_br_rdata,
+    output  [319:0]     ss_info,            // INFO block for the SPI link (quasi-static)
+    output  [1:0]       ss_overlay          // on-screen indicator: 0 off, 1 OK, 2 error, 3 busy
 );
+
+    // FPGA version reported in INFO (keep in sync with system_monitor.sv)
+    localparam [7:0] SS_FPGA_VER_MAJOR = 8'd18;
+    localparam [7:0] SS_FPGA_VER_MINOR = 8'd15;
+    localparam [7:0] SS_FORMAT_VERSION = 8'd1;
+    localparam [23:0] SS_CORE_LEN      = 24'd50472;   // bytes written by gb_savestates
+
 
 
     parameter SRSIZE = 15;
@@ -168,14 +188,16 @@ module emu_system_top
     wire [15:0] a;
     wire [2:0] TSTATEo;
     wire sleep_savestate;
+    wire ss_hold;          // save state: keep the core paused
+    wire ss_hold_reset;    // save state: extend the core reset (cartridge header capture)
 
     speedcontrol u_speedcontrol
     (
         .clk_sys     (hclk),
-        .pause       (sleep_savestate),
-        .speedup     (),
+        .pause       (sleep_savestate | ss_hold),
+        .speedup     (1'b0),
         .cart_act    (rd | wr),
-        .DMA_on      (),
+        .DMA_on      (1'b0),
         .ce          (ce),
         .ce_2x       (ce_2x),
         .refresh     (),
@@ -218,7 +240,7 @@ module emu_system_top
             // => using 3-state synchronizer = > safe to false path
             CART_RST_r1 <= latched_cart_rst_n;  
             CART_RST_r2 <= CART_RST_r1;
-            gbreset_ungated <= ~LCD_INIT_DONE ? 1'b1 : ~CART_RST_r2;
+            gbreset_ungated <= ~LCD_INIT_DONE ? 1'b1 : (~CART_RST_r2 | ss_hold_reset);
             if(~ce_2x_r1 & ce_2x & ce)
                 gbreset <= gbreset_ungated;
                 
@@ -234,6 +256,13 @@ module emu_system_top
     
     wire DMA_on;
     wire hdma_active;
+
+    // save state: cartridge bus override
+    wire        ovr_en;
+    wire [15:0] ovr_a;
+    wire        ovr_rd, ovr_wr, ovr_cs, ovr_dir, ovr_phi;
+    wire [7:0]  ovr_dout;
+
     cart u_cart
     (
        .hclk            (hclk           ),
@@ -253,6 +282,14 @@ module emu_system_top
        .DMA_on          (DMA_on         ),
        .hdma_active     (hdma_active    ),
                                         
+       .ovr_en          (ovr_en         ),
+       .ovr_a           (ovr_a          ),
+       .ovr_rd          (ovr_rd         ),
+       .ovr_wr          (ovr_wr         ),
+       .ovr_cs          (ovr_cs         ),
+       .ovr_dir         (ovr_dir        ),
+       .ovr_dout        (ovr_dout       ),
+       .ovr_phi         (ovr_phi        ),
        .CART_A          (CART_A         ),
        .CART_CLK        (CART_CLK       ),
        .CART_CS         (CART_CS        ),
@@ -300,17 +337,18 @@ module emu_system_top
     wire SAVE_out_ena  ;                                    
     wire SAVE_out_done ; 
     
-    reg ss_load = 1'b0;
-    reg gbreset_1 = 1'b0;
-    
-    // synthesis translate_off
-    always@(posedge hclk)
-    begin
-      gbreset_1 <= gbreset;
-      ss_load   <= 1'b0;
-      if (gbreset_1 && ~gbreset) ss_load <= 1'b1;
-    end
-    // synthesis translate_on
+    wire [7:0]  SAVE_out_be;
+    wire [63:0] SaveStateExt_Din;
+    wire [9:0]  SaveStateExt_Adr;
+    wire        SaveStateExt_wren;
+    wire        SaveStateExt_rst;
+    wire [63:0] SaveStateExt_Dout;
+    wire        SaveStateExt_load;
+    wire        gb_ss_busy;
+    wire        gb_ss_reset;
+    wire        ss_save_state;
+    wire        ss_load_state;
+    wire        ss_vsync_force;
 
     wire [15:0] snd_l;  
     wire [15:0] snd_r;  
@@ -406,19 +444,21 @@ module emu_system_top
         .serial_data_out(serial_data_out),
 
         // savestates
-        .increaseSSHeaderCount(1'd0),
+        // PSRAM has no byte mask: always write the complete 64-bit header word
+        .increaseSSHeaderCount(1'd1),
+        // 512 byte slot, used for the CGB palettes (cart SRAM: ss_cart_engine)
         .cart_ram_size(8'd0),
-        .save_state(1'd0),
-        .load_state(ss_load),
+        .save_state(ss_save_state),
+        .load_state(ss_load_state),
         .savestate_number(2'd0),
         .sleep_savestate(sleep_savestate),
 
-        .SaveStateExt_Din(), 
-        .SaveStateExt_Adr(), 
-        .SaveStateExt_wren(),
-        .SaveStateExt_rst(), 
-        .SaveStateExt_Dout(64'd0),
-        .SaveStateExt_load(),
+        .SaveStateExt_Din(SaveStateExt_Din),
+        .SaveStateExt_Adr(SaveStateExt_Adr),
+        .SaveStateExt_wren(SaveStateExt_wren),
+        .SaveStateExt_rst(SaveStateExt_rst),
+        .SaveStateExt_Dout(SaveStateExt_Dout),
+        .SaveStateExt_load(SaveStateExt_load),
 
         .Savestate_CRAMAddr(),     
         .Savestate_CRAMRWrEn(),    
@@ -430,11 +470,15 @@ module emu_system_top
         .SAVE_out_Adr  (SAVE_out_Adr ),    // all addresses are DWORD addresses!
         .SAVE_out_rnw  (SAVE_out_rnw ),     // read = 1, write = 0
         .SAVE_out_ena  (SAVE_out_ena ),     // one cycle high for each action
+        .SAVE_out_be   (SAVE_out_be  ),
         .SAVE_out_done (SAVE_out_done),    // should be one cycle high when write is done or read value is valid
 
         .rewind_on(1'd0),
-        .rewind_active(1'd0)
+        .rewind_active(1'd0),
 
+        .ss_vsync_force(ss_vsync_force),
+        .ss_busy(gb_ss_busy),
+        .ss_reset(gb_ss_reset)
     );
     
     audio_filter u_audio_filter
@@ -449,69 +493,155 @@ module emu_system_top
        .filter_r (right)
     );
     
-// synthesis translate_off
-   wire DDRAM_CLK            ;
-   wire DDRAM_BUSY           ;
-   wire [7:0]  DDRAM_BURSTCNT;
-   wire [28:0] DDRAM_ADDR    ;
-   wire [63:0] DDRAM_DOUT    ;
-   wire DDRAM_DOUT_READY     ;
-   wire DDRAM_RD             ;
-   wire [63:0] DDRAM_DIN     ;   
-   wire [7:0]  DDRAM_BE      ;   
-   wire DDRAM_WE             ;
+// ---------------------------------------------------------------------------
+// Chromatic save state
+// ---------------------------------------------------------------------------
+    // cartridge engine <-> PSRAM bridge
+    wire        eng_br_req, eng_br_rnw;
+    wire [22:0] eng_br_addr;
+    wire [63:0] eng_br_wdata;
 
-   wire [27:1] ch1_addr;         
-   wire [63:0] ch1_dout;         
-   wire [63:0] ch1_din ;         
-   wire [7:0]  ch1_be  ;         
-   wire ch1_req        ;  
-   wire ch1_rnw        ;  
-   wire ch1_ready      ;  
-    
-   ddram iddram
-   (
-      .DDRAM_CLK        (hclk),      
-      .DDRAM_BUSY       (DDRAM_BUSY),      
-      .DDRAM_BURSTCNT   (DDRAM_BURSTCNT),  
-      .DDRAM_ADDR       (DDRAM_ADDR),      
-      .DDRAM_DOUT       (DDRAM_DOUT),      
-      .DDRAM_DOUT_READY (DDRAM_DOUT_READY),
-      .DDRAM_RD         (DDRAM_RD),        
-      .DDRAM_DIN        (DDRAM_DIN),       
-      .DDRAM_BE         (DDRAM_BE),        
-      .DDRAM_WE         (DDRAM_WE),                
-                
-      .ch1_addr         (ch1_addr),        
-      .ch1_dout         (ch1_dout),        
-      .ch1_din          (ch1_din),  
-      .ch1_be           (ch1_be),      
-      .ch1_req          (ch1_req),         
-      .ch1_rnw          (ch1_rnw),         
-      .ch1_ready        (ch1_ready)
-   );
-   
-   assign ch1_addr      = { SAVE_out_Adr[25:0], 1'b0 };
-   assign ch1_din       = SAVE_out_Din;
-   assign ch1_req       = SAVE_out_ena;
-   assign ch1_rnw       = SAVE_out_rnw;
-   assign ch1_be        = 8'hFF; // only required for increaseSSHeaderCount
-   assign SAVE_out_Dout = ch1_dout;
-   assign SAVE_out_done = ch1_ready;
-   
-   ddrram_model iddrram_model
-   (
-      .DDRAM_CLK        (hclk),      
-      .DDRAM_BUSY       (DDRAM_BUSY),      
-      .DDRAM_BURSTCNT   (DDRAM_BURSTCNT),  
-      .DDRAM_ADDR       (DDRAM_ADDR),      
-      .DDRAM_DOUT       (DDRAM_DOUT),      
-      .DDRAM_DOUT_READY (DDRAM_DOUT_READY),
-      .DDRAM_RD         (DDRAM_RD),        
-      .DDRAM_DIN        (DDRAM_DIN),       
-      .DDRAM_BE         (DDRAM_BE),        
-      .DDRAM_WE         (DDRAM_WE)       
-   );
-// synthesis translate_on
+    // gb_savestates uses the bridge while it is busy, the cartridge engine otherwise
+    wire br_sel_gb = gb_ss_busy;
+    assign ss_br_req     = br_sel_gb ? SAVE_out_ena : eng_br_req;
+    assign ss_br_rnw     = br_sel_gb ? SAVE_out_rnw : eng_br_rnw;
+    assign ss_br_addr    = br_sel_gb ? {SAVE_out_Adr[20:0], 2'b00} : eng_br_addr;   // DWORD -> byte
+    assign ss_br_wdata   = br_sel_gb ? SAVE_out_Din : eng_br_wdata;
+    assign SAVE_out_done = br_sel_gb & ss_br_done;
+    assign SAVE_out_Dout = ss_br_rdata;
+
+    wire        eng_start, eng_abort, eng_busy, eng_done;
+    wire [2:0]  eng_op;
+    wire        hdr_valid, mapper_ok;
+    wire [127:0] hdr_title;
+    wire [7:0]  hdr_cart_type, hdr_rom_size, hdr_ram_size, hdr_chk, hdr_gchk_hi, hdr_gchk_lo;
+    wire [2:0]  mapper_class;
+    wire [17:0] cram_len;
+    wire [7:0]  sh_ramg, sh_rom_lo;
+    wire        sh_rom_hi, sh_mode;
+    wire [3:0]  sh_ram_bank;
+    wire [7:0]  st_state, st_err, st_seq, st_flags;
+
+    ss_mbc_shadow u_ss_mbc_shadow
+    (
+        .clk               (hclk),
+        .mapper_class      (mapper_class),
+        .ovr_en            (ovr_en),
+        .cart_wr_n         (CART_WR),
+        .cart_a            (CART_A),
+        .cart_d            (CART_D_OUT),
+        .SaveStateBus_Din  (SaveStateExt_Din),
+        .SaveStateBus_Adr  (SaveStateExt_Adr),
+        .SaveStateBus_wren (SaveStateExt_wren),
+        .SaveStateBus_rst  (SaveStateExt_rst),
+        .SaveStateBus_Dout (SaveStateExt_Dout),
+        .ss_reset          (gb_ss_reset),
+        .ramg              (sh_ramg),
+        .rom_lo            (sh_rom_lo),
+        .rom_hi            (sh_rom_hi),
+        .ram_bank          (sh_ram_bank),
+        .mode              (sh_mode)
+    );
+
+    ss_cart_engine u_ss_cart_engine
+    (
+        .clk           (hclk),
+        .rst           (~reset_n),
+        .start         (eng_start),
+        .op            (eng_op),
+        .abort         (eng_abort),
+        .busy          (eng_busy),
+        .done          (eng_done),
+        .sh_ramg       (sh_ramg),
+        .sh_rom_lo     (sh_rom_lo),
+        .sh_rom_hi     (sh_rom_hi),
+        .sh_ram_bank   (sh_ram_bank),
+        .sh_mode       (sh_mode),
+        .ovr_en        (ovr_en),
+        .ovr_a         (ovr_a),
+        .ovr_rd        (ovr_rd),
+        .ovr_wr        (ovr_wr),
+        .ovr_cs        (ovr_cs),
+        .ovr_dir       (ovr_dir),
+        .ovr_dout      (ovr_dout),
+        .ovr_phi       (ovr_phi),
+        .cart_din      (CART_D_IN),
+        .br_req        (eng_br_req),
+        .br_rnw        (eng_br_rnw),
+        .br_addr       (eng_br_addr),
+        .br_wdata      (eng_br_wdata),
+        .br_done       (~br_sel_gb & ss_br_done),
+        .br_rdata      (ss_br_rdata),
+        .hdr_valid     (hdr_valid),
+        .hdr_title     (hdr_title),
+        .hdr_cart_type (hdr_cart_type),
+        .hdr_rom_size  (hdr_rom_size),
+        .hdr_ram_size  (hdr_ram_size),
+        .hdr_chk       (hdr_chk),
+        .hdr_gchk_hi   (hdr_gchk_hi),
+        .hdr_gchk_lo   (hdr_gchk_lo),
+        .mapper_class  (mapper_class),
+        .mapper_ok     (mapper_ok),
+        .cram_len      (cram_len)
+    );
+
+    ss_ctrl u_ss_ctrl
+    (
+        .clk             (hclk),
+        .rst             (~reset_n),
+        .cmd_t           (ss_cmd_t),
+        .cmd_op          (ss_cmd_op),
+        .cmd_seq         (ss_cmd_seq),
+        .cmd_arg         (ss_cmd_arg),
+        .gbreset         (gbreset),
+        .cart_ready      (POWER_GOOD),
+        .sleep_savestate (sleep_savestate),
+        .gb_ss_busy      (gb_ss_busy),
+        .gb_ss_loaded    (SaveStateExt_load),
+        .save_state      (ss_save_state),
+        .load_state      (ss_load_state),
+        .vsync_force     (ss_vsync_force),
+        .ss_hold         (ss_hold),
+        .hold_reset      (ss_hold_reset),
+        .eng_start       (eng_start),
+        .eng_op          (eng_op),
+        .eng_abort       (eng_abort),
+        .eng_busy        (eng_busy),
+        .eng_done        (eng_done),
+        .hdr_valid       (hdr_valid),
+        .mapper_ok       (mapper_ok),
+        .st_state        (st_state),
+        .st_err          (st_err),
+        .st_seq          (st_seq),
+        .st_flags        (st_flags),
+        .overlay         (ss_overlay)
+    );
+
+    // INFO block (byte i = ss_info[8*i +: 8]); byte 1 is replaced by the link status
+    wire [23:0] cram_len24 = {6'd0, cram_len};
+    assign ss_info = {
+        8'h5C,                                                     // 39 end marker
+        SS_FORMAT_VERSION,                                         // 38
+        SS_CORE_LEN[23:16], SS_CORE_LEN[15:8], SS_CORE_LEN[7:0],   // 37..35 core length (LE)
+        cram_len24[23:16], cram_len24[15:8], cram_len24[7:0],      // 34..32 cart RAM length (LE)
+        hdr_title,                                                 // 31..16 title 0x134-0x143
+        hdr_title[127:120],                                        // 15 CGB flag (0x143)
+        hdr_gchk_lo,                                               // 14 0x14F
+        hdr_gchk_hi,                                               // 13 0x14E
+        hdr_chk,                                                   // 12 0x14D
+        hdr_ram_size,                                              // 11 0x149
+        hdr_rom_size,                                              // 10 0x148
+        hdr_cart_type,                                             //  9 0x147
+        {5'd0, mapper_class},                                      //  8
+        SS_FPGA_VER_MINOR,                                         //  7
+        SS_FPGA_VER_MAJOR,                                         //  6
+        st_flags,                                                  //  5
+        st_seq,                                                    //  4
+        st_err,                                                    //  3
+        st_state,                                                  //  2
+        8'h00,                                                     //  1 (link status)
+        8'hC5                                                      //  0 magic
+    };
+
     
 endmodule

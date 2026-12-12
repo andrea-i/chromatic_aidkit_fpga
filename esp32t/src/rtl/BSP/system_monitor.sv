@@ -108,6 +108,20 @@ module system_monitor(
     reg request_SystemStatusExtended = 1'b0;
     reg [1:0] palette_hotkey_event = PALETTE_HOTKEY_EVENT_NONE;
 
+    // Save state hotkeys (menu closed), sent once in System Status Extended byte 3:
+    //   MENU + SELECT (tap)        -> save state
+    //   MENU + START  (hold 1 s)   -> load state
+    // Pressing A, B or the other of START/SELECT cancels, so the
+    // MENU+A+B+START+SELECT reset combination never triggers either one.
+    localparam [1:0] SS_HOTKEY_EVENT_NONE = 2'd0;
+    localparam [1:0] SS_HOTKEY_EVENT_SAVE = 2'd1;
+    localparam [1:0] SS_HOTKEY_EVENT_LOAD = 2'd2;
+    localparam [23:0] SS_LOAD_HOLD_CYCLES = 24'd8388608;   // 1 s of gClk
+    reg [1:0]  ss_hotkey_event = SS_HOTKEY_EVENT_NONE;
+    reg        ss_sel_armed = 1'b0;
+    reg        ss_load_fired = 1'b0;
+    reg [23:0] ss_start_cnt = 24'd0;
+
     reg [13:0] volt;
     wire       bat_is_LI;
 
@@ -143,6 +157,10 @@ module system_monitor(
             request_gpd   <= 1'b0;
             gbc_color_temp <= 3'd0;
             palette_hotkey_event <= PALETTE_HOTKEY_EVENT_NONE;
+            ss_hotkey_event <= SS_HOTKEY_EVENT_NONE;
+            ss_sel_armed    <= 1'b0;
+            ss_load_fired   <= 1'b0;
+            ss_start_cnt    <= 24'd0;
         end else begin
             request_buttons              <= 1'b0;
             request_version              <= 1'b0;
@@ -238,6 +256,38 @@ module system_monitor(
                 end
             end
 
+            // save state hotkeys
+            if (menuDisabled && ~btnMenu_r2) begin
+                // MENU + SELECT: fires when SELECT is released
+                if (btnA_r2 | btnB_r2 | btnStart_r2)
+                    ss_sel_armed <= 1'b0;
+                else if (btnSelect_r2)
+                    ss_sel_armed <= 1'b1;
+                else if (ss_sel_armed) begin
+                    ss_sel_armed                 <= 1'b0;
+                    ss_hotkey_event              <= SS_HOTKEY_EVENT_SAVE;
+                    request_SystemStatusExtended <= 1'b1;
+                end
+
+                // MENU + START held for one second
+                if (btnStart_r2 & ~btnA_r2 & ~btnB_r2 & ~btnSelect_r2) begin
+                    if (ss_start_cnt != SS_LOAD_HOLD_CYCLES)
+                        ss_start_cnt <= ss_start_cnt + 24'd1;
+                    else if (~ss_load_fired) begin
+                        ss_load_fired                <= 1'b1;
+                        ss_hotkey_event              <= SS_HOTKEY_EVENT_LOAD;
+                        request_SystemStatusExtended <= 1'b1;
+                    end
+                end else begin
+                    ss_start_cnt  <= 24'd0;
+                    ss_load_fired <= 1'b0;
+                end
+            end else begin
+                ss_sel_armed  <= 1'b0;
+                ss_start_cnt  <= 24'd0;
+                ss_load_fired <= 1'b0;
+            end
+
             if (lowpowerBacklight) begin
                brightness       <= 4'd0;
                updateBrightness <= 1'b0;
@@ -264,6 +314,7 @@ module system_monitor(
             if (write_done && tx_channel == 8 && request_SystemStatusExtended) begin
                 request_SystemStatusExtended <= 1'b0;
                 palette_hotkey_event <= PALETTE_HOTKEY_EVENT_NONE;
+                ss_hotkey_event <= SS_HOTKEY_EVENT_NONE;
             end
 
         end
@@ -484,7 +535,7 @@ module system_monitor(
     reg [13:0] version = {
         1'd0,  // 1 bit reserved
         1'd0,  // 1 bit debug,
-        6'd14, // 6 bits minor version
+        6'd15, // 6 bits minor version (keep in sync with emu_system_top.v SS_FPGA_VER_MINOR)
         6'd18  // 6 bits major version
     };
 
@@ -565,7 +616,7 @@ module system_monitor(
             {4'd8, 8'd0}:    tx_senddata = {6'd0, gbc_mode, lowpowerBacklight}; 
             {4'd8, 8'd1}:    tx_senddata = {5'd0, gbc_color_temp};   
             {4'd8, 8'd2}:    tx_senddata = {6'd0, palette_hotkey_event}; 
-            {4'd8, 8'd3}:    tx_senddata = 8'd0;   
+            {4'd8, 8'd3}:    tx_senddata = {6'd0, ss_hotkey_event};   // save state hotkey (one-shot)   
             // Combined game palette
             {4'd9, 8'd0}:    tx_senddata = gpd[7:0]; 
             {4'd9, 8'd1}:    tx_senddata = gpd[15:8];   

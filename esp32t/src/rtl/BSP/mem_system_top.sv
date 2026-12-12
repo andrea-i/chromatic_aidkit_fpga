@@ -32,15 +32,36 @@ module mem_system_top #(parameter ISSIMU=0)
     output  [15:0]      hWrBurstQ2,
     
     output              BIST_failed,
-    output              BIST_finished
+    output              BIST_finished,
+
+    // Chromatic save state: SPI link to the ESP32 (spare I2S pins)
+    input               SS_SCK,
+    input               SS_CS_N,
+    input               SS_MOSI,
+    output              SS_MISO,
+    input   [319:0]     ss_info,
+    output              ss_cmd_t,
+    output  [7:0]       ss_cmd_op,
+    output  [7:0]       ss_cmd_seq,
+    output  [7:0]       ss_cmd_arg,
+
+    // Chromatic save state: 64-bit PSRAM accesses from the emulator (hClk)
+    input               ss_br_req,
+    input               ss_br_rnw,
+    input   [22:0]      ss_br_addr,
+    input   [63:0]      ss_br_wdata,
+    output              ss_br_done,
+    output  [63:0]      ss_br_rdata
 );
     
-    localparam RAMPORTCOUNT = 5;
+    localparam RAMPORTCOUNT = 7;     // keep in sync with MultiPortRamCtrl.vhd
     localparam RAMPORT_BIST = 0;
     localparam RAMPORT_QSPI = 1;
     localparam RAMPORT_FBRD = 2;
     localparam RAMPORT_FBWR = 3;
     localparam RAMPORT_FBRDOSD = 4;
+    localparam RAMPORT_SS   = 5;     // save state: emulator core / cartridge engine
+    localparam RAMPORT_LINK = 6;     // save state: SPI link to the MCU
     
     typedef logic tRAMIn_request     [RAMPORTCOUNT];
     typedef logic tRAMIn_RnW         [RAMPORTCOUNT];
@@ -232,5 +253,58 @@ module mem_system_top #(parameter ISSIMU=0)
         .xDout(RAMIn_din[RAMPORT_FBWR]),
         .xAddress(RAMIn_addr[RAMPORT_FBWR])
     );
-    
+
+    // ------------------------------------------------------------------
+    // Chromatic save state
+    // ------------------------------------------------------------------
+    ss_psram_bridge u_ss_psram_bridge(
+        .hClk         (hClk),
+        .h_req        (ss_br_req),
+        .h_rnw        (ss_br_rnw),
+        .h_addr       (ss_br_addr),
+        .h_wdata      (ss_br_wdata),
+        .h_done       (ss_br_done),
+        .h_rdata      (ss_br_rdata),
+        .h_busy       (),
+
+        .xClk         (xClk),
+        .xRamReady    (BIST_finished),
+        .xReq         (RAMIn_request[RAMPORT_SS]),
+        .xRnW         (RAMIn_RnW[RAMPORT_SS]),
+        .xAddr        (RAMIn_addr[RAMPORT_SS]),
+        .xDin         (RAMIn_din[RAMPORT_SS]),
+        .xBurstLength (RAMIn_burst_length[RAMPORT_SS]),
+        .xWriteNext   (RAMOut_writeNext[RAMPORT_SS]),
+        .xDoutValid   (RAMOut_dout_valid[RAMPORT_SS]),
+        .xDout        (RAM_dout),
+        .xDone        (RAMOut_done[RAMPORT_SS])
+    );
+
+    wire ss_link_miso;
+    ss_spi_link #(.INFO_BYTES(40)) u_ss_spi_link(
+        .sck          (SS_SCK),
+        .cs_n         (SS_CS_N),
+        .mosi         (SS_MOSI),
+        .miso         (ss_link_miso),
+        .info         (ss_info),
+
+        .xClk         (xClk),
+        .xRamReady    (BIST_finished),
+        .xReq         (RAMIn_request[RAMPORT_LINK]),
+        .xRnW         (RAMIn_RnW[RAMPORT_LINK]),
+        .xAddr        (RAMIn_addr[RAMPORT_LINK]),
+        .xDin         (RAMIn_din[RAMPORT_LINK]),
+        .xBurstLength (RAMIn_burst_length[RAMPORT_LINK]),
+        .xWriteNext   (RAMOut_writeNext[RAMPORT_LINK]),
+        .xDoutValid   (RAMOut_dout_valid[RAMPORT_LINK]),
+        .xDout        (RAM_dout),
+        .xDone        (RAMOut_done[RAMPORT_LINK]),
+
+        .cmd_t        (ss_cmd_t),
+        .cmd_op       (ss_cmd_op),
+        .cmd_seq      (ss_cmd_seq),
+        .cmd_arg      (ss_cmd_arg)
+    );
+    assign SS_MISO = ss_link_miso;
+
 endmodule

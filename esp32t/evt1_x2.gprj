@@ -20,6 +20,11 @@
         <File path="src/rtl/BSP/mem_system_top.sv" type="file.verilog" enable="1"/>
         <File path="src/rtl/BSP/mm_burst_read_to_stream.v" type="file.verilog" enable="1"/>
         <File path="src/rtl/BSP/mm_burst_write.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/SS/ss_psram_bridge.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/SS/ss_spi_link.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/SS/ss_mbc_shadow.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/SS/ss_cart_engine.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/SS/ss_ctrl.v" type="file.verilog" enable="1"/>
         <File path="src/rtl/BSP/polling_master_8_16.v" type="file.verilog" enable="1"/>
         <File path="src/rtl/BSP/qspi_slave.v" type="file.verilog" enable="1"/>
         <File path="src/rtl/BSP/system_monitor.sv" type="file.verilog" enable="1"/>
@@ -31,6 +36,7 @@
         <File path="src/rtl/BSP/vid_system_top.sv" type="file.verilog" enable="1"/>
         <File path="src/rtl/EMU/CORE/cheatcodes.sv" type="file.verilog" enable="1"/>
         <File path="src/rtl/EMU/CORE/dpramV.v" type="file.verilog" enable="1"/>
+        <File path="src/rtl/EMU/CORE/dpramV_shared.v" type="file.verilog" enable="1"/>
         <File path="src/rtl/EMU/CORE/dpram_difV.v" type="file.verilog" enable="1"/>
         <File path="src/rtl/EMU/CORE/gb.v" type="file.verilog" enable="1"/>
         <File path="src/rtl/EMU/CORE/link.v" type="file.verilog" enable="1"/>
@@ -66,7 +72,7 @@
         <File path="src/Gameboy_MiSTer/rtl/T80/T80_ALU.vhd" type="file.vhdl" enable="1"/>
         <File path="src/Gameboy_MiSTer/rtl/T80/T80_Pack.vhd" type="file.vhdl" enable="1"/>
         <File path="src/Gameboy_MiSTer/rtl/T80/T80_Reg.vhd" type="file.vhdl" enable="1"/>
-        <File path="src/Gameboy_MiSTer/rtl/gb_savestates.vhd" type="file.vhdl" enable="1"/>
+        <File path="src/rtl/EMU/CORE/gb_savestates.vhd" type="file.vhdl" enable="1"/>
         <File path="src/Gameboy_MiSTer/rtl/gb_statemanager.vhd" type="file.vhdl" enable="1"/>
         <File path="src/Gameboy_MiSTer/rtl/reg_savestates.vhd" type="file.vhdl" enable="1"/>
         <File path="src/rtl/BSP/MultiPortRamCtrl.vhd" type="file.vhdl" enable="1"/>

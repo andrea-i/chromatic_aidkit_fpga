@@ -76,7 +76,15 @@ module video (
 	input       Savestate_OAMRAMRWrEn,    
 	input [7:0] Savestate_OAMRAMWriteData,
 	output[7:0] Savestate_OAMRAMReadData,
-	         
+
+	// Chromatic: sequential savestate port for the CGB palette RAMs.
+	// addr[6] = 0 -> BG palette (bgpd), 1 -> OBJ palette (obpd); addr[5:0] = byte index.
+	// Read data is registered (1 cycle latency), as gb_savestates expects.
+	input [6:0] Savestate_PALAddr,
+	input       Savestate_PALWrEn,
+	input [7:0] Savestate_PALWriteData,
+	output reg [7:0] Savestate_PALReadData,
+
 	input  [63:0] SaveStateBus_Din, 
 	input  [9:0]  SaveStateBus_Adr, 
 	input         SaveStateBus_wren,
@@ -411,29 +419,34 @@ assign SS_Video2_BACK[61:54] = lyc_r_dmg;
 assign SS_Video2_BACK[   62] = ff6c_opri;
 assign SS_Video2_BACK[   63] = obj_prio_dmg_mode;
 
+// Chromatic: the CGB palettes are distributed RAM, so they are not read back
+// through the 64-bit register bus (that would need 128 parallel taps).
+// They are saved/restored byte-by-byte through Savestate_PAL* instead, which
+// gb.v maps onto the savestate engine's 512-byte "cart RAM" slot.
 genvar palI;
 generate
 	for (palI=0;palI<8;palI=palI+1) begin : palette_readback
-// synthesis translate_off
-		assign SS_BPAL_BACK[palI][ 7: 0] = bgpd[palI*8+0];
-		assign SS_BPAL_BACK[palI][15: 8] = bgpd[palI*8+1];
-		assign SS_BPAL_BACK[palI][23:16] = bgpd[palI*8+2];
-		assign SS_BPAL_BACK[palI][31:24] = bgpd[palI*8+3];
-		assign SS_BPAL_BACK[palI][39:32] = bgpd[palI*8+4];
-		assign SS_BPAL_BACK[palI][47:40] = bgpd[palI*8+5];
-		assign SS_BPAL_BACK[palI][55:48] = bgpd[palI*8+6];
-		assign SS_BPAL_BACK[palI][63:56] = bgpd[palI*8+7];
-		assign SS_OPAL_BACK[palI][ 7: 0] = obpd[palI*8+0];
-		assign SS_OPAL_BACK[palI][15: 8] = obpd[palI*8+1];
-		assign SS_OPAL_BACK[palI][23:16] = obpd[palI*8+2];
-		assign SS_OPAL_BACK[palI][31:24] = obpd[palI*8+3];
-		assign SS_OPAL_BACK[palI][39:32] = obpd[palI*8+4];
-		assign SS_OPAL_BACK[palI][47:40] = obpd[palI*8+5];
-		assign SS_OPAL_BACK[palI][55:48] = obpd[palI*8+6];
-		assign SS_OPAL_BACK[palI][63:56] = obpd[palI*8+7];
-// synthesis translate_on
+		assign SS_BPAL_BACK[palI] = 64'd0;
+		assign SS_OPAL_BACK[palI] = 64'd0;
 	end
 endgenerate
+
+// Single write port per palette RAM: savestate load has priority over CPU writes
+// (the CPU is paused while a state is being loaded).
+wire bgpd_cpu_we = ~reset & ce_cpu & cpu_sel_reg & cpu_wr & isGBC & isGBC_mode & vram_cpu_allow & (cpu_addr == 8'h69);
+wire obpd_cpu_we = ~reset & ce_cpu & cpu_sel_reg & cpu_wr & isGBC & isGBC_mode & vram_cpu_allow & (cpu_addr == 8'h6b);
+wire bgpd_ss_we  = Savestate_PALWrEn & ~Savestate_PALAddr[6];
+wire obpd_ss_we  = Savestate_PALWrEn &  Savestate_PALAddr[6];
+wire [5:0] bgpd_wa = bgpd_ss_we ? Savestate_PALAddr[5:0] : bgpi;
+wire [5:0] obpd_wa = obpd_ss_we ? Savestate_PALAddr[5:0] : obpi;
+wire [7:0] bgpd_wd = bgpd_ss_we ? Savestate_PALWriteData : cpu_di;
+wire [7:0] obpd_wd = obpd_ss_we ? Savestate_PALWriteData : cpu_di;
+
+always @(posedge clk) begin
+	if (bgpd_ss_we | bgpd_cpu_we) bgpd[bgpd_wa] <= bgpd_wd;
+	if (obpd_ss_we | obpd_cpu_we) obpd[obpd_wa] <= obpd_wd;
+	Savestate_PALReadData <= Savestate_PALAddr[6] ? obpd[Savestate_PALAddr[5:0]] : bgpd[Savestate_PALAddr[5:0]];
+end
 
 
 // Use negedge on some registers to pass tests
@@ -473,41 +486,7 @@ always @(posedge clk) begin
 		ff6c_opri <= SS_Video2[   62]; // 1'b0;
 		obj_prio_dmg_mode <= SS_Video2[   63]; // 1'b0;
 
-// synthesis translate_off
-		bgpd[ 0] <= SS_BPAL[0][ 7: 0]; bgpd[16] <= SS_BPAL[2][ 7: 0]; bgpd[32] <= SS_BPAL[4][ 7: 0]; bgpd[48] <= SS_BPAL[6][ 7: 0]; //8'h00;
-		bgpd[ 1] <= SS_BPAL[0][15: 8]; bgpd[17] <= SS_BPAL[2][15: 8]; bgpd[33] <= SS_BPAL[4][15: 8]; bgpd[49] <= SS_BPAL[6][15: 8]; //8'h00;
-		bgpd[ 2] <= SS_BPAL[0][23:16]; bgpd[18] <= SS_BPAL[2][23:16]; bgpd[34] <= SS_BPAL[4][23:16]; bgpd[50] <= SS_BPAL[6][23:16]; //8'h00;
-		bgpd[ 3] <= SS_BPAL[0][31:24]; bgpd[19] <= SS_BPAL[2][31:24]; bgpd[35] <= SS_BPAL[4][31:24]; bgpd[51] <= SS_BPAL[6][31:24]; //8'h00;
-		bgpd[ 4] <= SS_BPAL[0][39:32]; bgpd[20] <= SS_BPAL[2][39:32]; bgpd[36] <= SS_BPAL[4][39:32]; bgpd[52] <= SS_BPAL[6][39:32]; //8'h00;
-		bgpd[ 5] <= SS_BPAL[0][47:40]; bgpd[21] <= SS_BPAL[2][47:40]; bgpd[37] <= SS_BPAL[4][47:40]; bgpd[53] <= SS_BPAL[6][47:40]; //8'h00;
-		bgpd[ 6] <= SS_BPAL[0][55:48]; bgpd[22] <= SS_BPAL[2][55:48]; bgpd[38] <= SS_BPAL[4][55:48]; bgpd[54] <= SS_BPAL[6][55:48]; //8'h00;
-		bgpd[ 7] <= SS_BPAL[0][63:56]; bgpd[23] <= SS_BPAL[2][63:56]; bgpd[39] <= SS_BPAL[4][63:56]; bgpd[55] <= SS_BPAL[6][63:56]; //8'h00;
-		bgpd[ 8] <= SS_BPAL[1][ 7: 0]; bgpd[24] <= SS_BPAL[3][ 7: 0]; bgpd[40] <= SS_BPAL[5][ 7: 0]; bgpd[56] <= SS_BPAL[7][ 7: 0]; //8'h00;
-		bgpd[ 9] <= SS_BPAL[1][15: 8]; bgpd[25] <= SS_BPAL[3][15: 8]; bgpd[41] <= SS_BPAL[5][15: 8]; bgpd[57] <= SS_BPAL[7][15: 8]; //8'h00;
-		bgpd[10] <= SS_BPAL[1][23:16]; bgpd[26] <= SS_BPAL[3][23:16]; bgpd[42] <= SS_BPAL[5][23:16]; bgpd[58] <= SS_BPAL[7][23:16]; //8'h00;
-		bgpd[11] <= SS_BPAL[1][31:24]; bgpd[27] <= SS_BPAL[3][31:24]; bgpd[43] <= SS_BPAL[5][31:24]; bgpd[59] <= SS_BPAL[7][31:24]; //8'h00;
-		bgpd[12] <= SS_BPAL[1][39:32]; bgpd[28] <= SS_BPAL[3][39:32]; bgpd[44] <= SS_BPAL[5][39:32]; bgpd[60] <= SS_BPAL[7][39:32]; //8'h00;
-		bgpd[13] <= SS_BPAL[1][47:40]; bgpd[29] <= SS_BPAL[3][47:40]; bgpd[45] <= SS_BPAL[5][47:40]; bgpd[61] <= SS_BPAL[7][47:40]; //8'h00;
-		bgpd[14] <= SS_BPAL[1][55:48]; bgpd[30] <= SS_BPAL[3][55:48]; bgpd[46] <= SS_BPAL[5][55:48]; bgpd[62] <= SS_BPAL[7][55:48]; //8'h00;
-		bgpd[15] <= SS_BPAL[1][63:56]; bgpd[31] <= SS_BPAL[3][63:56]; bgpd[47] <= SS_BPAL[5][63:56]; bgpd[63] <= SS_BPAL[7][63:56]; //8'h00;
-      
-		obpd[ 0] <= SS_OPAL[0][ 7: 0]; obpd[16] <= SS_OPAL[2][ 7: 0]; obpd[32] <= SS_OPAL[4][ 7: 0]; obpd[48] <= SS_OPAL[6][ 7: 0]; //8'h00;
-		obpd[ 1] <= SS_OPAL[0][15: 8]; obpd[17] <= SS_OPAL[2][15: 8]; obpd[33] <= SS_OPAL[4][15: 8]; obpd[49] <= SS_OPAL[6][15: 8]; //8'h00;
-		obpd[ 2] <= SS_OPAL[0][23:16]; obpd[18] <= SS_OPAL[2][23:16]; obpd[34] <= SS_OPAL[4][23:16]; obpd[50] <= SS_OPAL[6][23:16]; //8'h00;
-		obpd[ 3] <= SS_OPAL[0][31:24]; obpd[19] <= SS_OPAL[2][31:24]; obpd[35] <= SS_OPAL[4][31:24]; obpd[51] <= SS_OPAL[6][31:24]; //8'h00;
-		obpd[ 4] <= SS_OPAL[0][39:32]; obpd[20] <= SS_OPAL[2][39:32]; obpd[36] <= SS_OPAL[4][39:32]; obpd[52] <= SS_OPAL[6][39:32]; //8'h00;
-		obpd[ 5] <= SS_OPAL[0][47:40]; obpd[21] <= SS_OPAL[2][47:40]; obpd[37] <= SS_OPAL[4][47:40]; obpd[53] <= SS_OPAL[6][47:40]; //8'h00;
-		obpd[ 6] <= SS_OPAL[0][55:48]; obpd[22] <= SS_OPAL[2][55:48]; obpd[38] <= SS_OPAL[4][55:48]; obpd[54] <= SS_OPAL[6][55:48]; //8'h00;
-		obpd[ 7] <= SS_OPAL[0][63:56]; obpd[23] <= SS_OPAL[2][63:56]; obpd[39] <= SS_OPAL[4][63:56]; obpd[55] <= SS_OPAL[6][63:56]; //8'h00;
-		obpd[ 8] <= SS_OPAL[1][ 7: 0]; obpd[24] <= SS_OPAL[3][ 7: 0]; obpd[40] <= SS_OPAL[5][ 7: 0]; obpd[56] <= SS_OPAL[7][ 7: 0]; //8'h00;
-		obpd[ 9] <= SS_OPAL[1][15: 8]; obpd[25] <= SS_OPAL[3][15: 8]; obpd[41] <= SS_OPAL[5][15: 8]; obpd[57] <= SS_OPAL[7][15: 8]; //8'h00;
-		obpd[10] <= SS_OPAL[1][23:16]; obpd[26] <= SS_OPAL[3][23:16]; obpd[42] <= SS_OPAL[5][23:16]; obpd[58] <= SS_OPAL[7][23:16]; //8'h00;
-		obpd[11] <= SS_OPAL[1][31:24]; obpd[27] <= SS_OPAL[3][31:24]; obpd[43] <= SS_OPAL[5][31:24]; obpd[59] <= SS_OPAL[7][31:24]; //8'h00;
-		obpd[12] <= SS_OPAL[1][39:32]; obpd[28] <= SS_OPAL[3][39:32]; obpd[44] <= SS_OPAL[5][39:32]; obpd[60] <= SS_OPAL[7][39:32]; //8'h00;
-		obpd[13] <= SS_OPAL[1][47:40]; obpd[29] <= SS_OPAL[3][47:40]; obpd[45] <= SS_OPAL[5][47:40]; obpd[61] <= SS_OPAL[7][47:40]; //8'h00;
-		obpd[14] <= SS_OPAL[1][55:48]; obpd[30] <= SS_OPAL[3][55:48]; obpd[46] <= SS_OPAL[5][55:48]; obpd[62] <= SS_OPAL[7][55:48]; //8'h00;
-		obpd[15] <= SS_OPAL[1][63:56]; obpd[31] <= SS_OPAL[3][63:56]; obpd[47] <= SS_OPAL[5][63:56]; obpd[63] <= SS_OPAL[7][63:56]; //8'h00;
-// synthesis translate_on
+// Chromatic: palette RAMs are restored through Savestate_PAL* (see above).
 
 	end else if (ce_cpu) begin
 		if(cpu_sel_reg && cpu_wr) begin
@@ -531,9 +510,7 @@ always @(posedge clk) begin
 							bgpi_ai <= cpu_di[7];
 						 end
 				8'h69: if (isGBC_mode) begin
-							if (vram_cpu_allow) begin
-								bgpd[bgpi] <= cpu_di;
-							end
+							// bgpd write moved to the single-port write block (Chromatic)
 							//"Writing to FF69 during rendering still causes auto-increment to occur."
 							if (bgpi_ai) bgpi <= bgpi + 6'h1;
 						 end
@@ -542,9 +519,7 @@ always @(posedge clk) begin
 							obpi_ai <= cpu_di[7];
 						 end
 				8'h6B: if (isGBC_mode) begin
-							if (vram_cpu_allow) begin
-								obpd[obpi] <= cpu_di;
-							end
+							// obpd write moved to the single-port write block (Chromatic)
 							if (obpi_ai) obpi <= obpi + 6'h1;
 						 end
 				8'h6C: begin
